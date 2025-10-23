@@ -20,7 +20,7 @@ model User {
   lastName  String
   address   String
   createdAt DateTime @default(now())
-  updateAt  DateTime @updatedAt
+  updatedAt DateTime @updatedAt
 }
 
 model Product {
@@ -31,7 +31,7 @@ model Product {
   price       Float
   stock       Int
   createdAt   DateTime @default(now())
-  updateAt    DateTime @updatedAt
+  updatedAt   DateTime @updatedAt
 }
 
 // enum은 보통 대문자로 작성, 아래에 정의해놓은 값(대문자)만 쓸 수 있음
