@@ -321,4 +321,13 @@ app.patch(
   }),
 );
 
+app.delete(
+  '/orders/:id',
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    await prisma.order.delete({ where: { id } });
+    res.sendStatus(204);
+  }),
+);
+
 app.listen(process.env.PORT || 3000, () => console.log(`Server stated`));
