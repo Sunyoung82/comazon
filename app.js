@@ -1,5 +1,5 @@
 import express from 'express';
-import { Category, PrismaClient } from '@prisma/client';
+import { Category, Prisma, PrismaClient } from '@prisma/client';
 import { assert } from 'superstruct';
 import { CreateOrder, CreateProduct, CreateUser, PatchProduct, PatchUser } from './structs.js';
 
@@ -15,57 +15,69 @@ function asyncHandler(handler) {
       await handler(req, res);
     } catch (e) {
       console.error(e);
-      if (e.code === 'P2025') {
+
+      // e.message는 서버 에러를 그대로 노출해서 권장 X
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
         res.sendStatus(404);
+      } else if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        res.status(400).send({ message: e.message });
+      } else if (e.name === 'StrucError') {
+        res.status(400).send({ message: e.message });
       } else {
-        // 서버 에러를 그대로 노출해서 권장 X
         res.status(500).send({ message: e.message });
       }
     }
   };
 }
 
-// users
-app.post('/users', async (req, res) => {
-  assert(req.body, CreateUser);
-  const { userPreference, ...userFields } = req.body;
-  const user = await prisma.user.create({
-    data: {
-      ...userFields,
-      userPreference: {
-        create: userPreference,
+// *************users************* //
+app.post(
+  '/users',
+  asyncHandler(async (req, res) => {
+    assert(req.body, CreateUser);
+    const { userPreference, ...userFields } = req.body;
+    const user = await prisma.user.create({
+      data: {
+        ...userFields,
+        userPreference: {
+          create: userPreference,
+        },
       },
-    },
-    // 아래 코드는 리턴하는 값에 포함시키기 위한 코드!
-    include: {
-      userPreference: true,
-    },
-  });
-  res.status(201).send(user);
-});
+      // 아래 코드는 리턴하는 값에 포함시키기 위한 코드!
+      include: {
+        userPreference: true,
+      },
+    });
+    res.status(201).send(user);
+  }),
+);
 
-app.get('/users', async (req, res) => {
-  const { offset = 0, limit = 0, order = 'newest' } = req.query;
-  let orderBy;
-
-  switch (order) {
-    case 'oldest':
-      orderBy = { createdAt: 'asc' };
-      break;
-    case 'newest':
-      orderBy = { createdAt: 'desc' };
-      break;
-    default:
-      orderBy = { createdAt: 'desc' };
-  }
-
-  const users = await prisma.user.findMany({
-    orderBy,
-    skip: parseInt(offset),
-    take: parseInt(limit),
-  });
-  res.send(users);
-});
+app.get(
+  '/users',
+  asyncHandler(async (req, res) => {
+    const { offset = 0, limit = 0, order = 'newest' } = req.query;
+    let orderBy;
+    switch (order) {
+      case 'oldest':
+        orderBy = { createdAt: 'asc' };
+        break;
+      case 'newest':
+        orderBy = { createdAt: 'desc' };
+        break;
+      default:
+        orderBy = { createdAt: 'desc' };
+    }
+    const users = await prisma.user.findMany({
+      orderBy,
+      skip: parseInt(offset),
+      take: parseInt(limit),
+      include: {
+        userPreference: true,
+      },
+    });
+    res.send(users);
+  }),
+);
 
 app.get(
   '/users/:id',
@@ -78,43 +90,43 @@ app.get(
     res.send(user);
   }),
 );
-app.patch('/users/:id', async (req, res) => {
-  // 아래코드는 이 코드와 같다. const id = req.params.id;
-  const { id } = req.params;
-  assert(req.body, PatchUser);
-  const { userPreference, ...userFields } = req.body;
-  const user = await prisma.user.update({
-    where: { id },
-    data: {
-      ...userFields,
-      userPreference: {
-        update: userPreference,
+app.patch(
+  '/users/:id',
+  asyncHandler(async (req, res) => {
+    // 아래코드는 이 코드와 같다. const id = req.params.id;
+    const { id } = req.params;
+    assert(req.body, PatchUser);
+    const { userPreference, ...userFields } = req.body;
+    const user = await prisma.user.update({
+      where: { id },
+      data: {
+        ...userFields,
+        userPreference: {
+          update: userPreference,
+        },
       },
-    },
-    include: {
-      userPreference: true,
-    },
-  });
-  res.send(user);
-});
+      include: {
+        userPreference: true,
+      },
+    });
+    res.send(user);
+  }),
+);
 
-app.delete('/users/:id', async (req, res) => {
-  const { id } = req.params;
-  const user = await prisma.user.delete({
-    where: { id },
-  });
-  res.send(user);
-});
+app.delete(
+  '/users/:id',
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const user = await prisma.user.delete({
+      where: { id },
+    });
+    res.send(user);
+  }),
+);
 
-// product
+// ******** product ********* //
 
 // 1. 상품 전체 조회
-
-// app.get('/products', async (req, res) => {
-//   const products = await prisma.product.findMany();
-//   res.send(products);
-// });
-
 app.get('/products', async (req, res) => {
   const { offset = 0, limit = 0, order = 'newest', category } = req.query;
   let orderBy;
@@ -152,24 +164,6 @@ app.get('/products/:id', async (req, res) => {
   });
   res.send(product);
 });
-
-// // 2. id를 입력하여 해당 상품 조회 (try, catch문 활용)
-// app.get('/products/:id', async (req, res) => {
-//   const { id } = req.params;
-
-//   try {
-//     const product = await prisma.product.findUnique({
-//       where: { id },
-//     });
-//     if (product) {
-//       res.send(product);
-//     } else {
-//       res.status(404).send({ message: '상품을 찾을 수 없습니다.' });
-//     }
-//   } catch (error) {
-//     res.status(500).send({ message: '상품을 조회하는 중 오류가 발생했습니다.' });
-//   }
-// });
 
 // 3. 상품 추가
 app.post('/products', async (req, res) => {
