@@ -1,6 +1,7 @@
 import express from 'express';
 import { Category, Prisma, PrismaClient } from '@prisma/client';
 import { assert } from 'superstruct';
+import cors from 'cors';
 import {
   CreateOrder,
   CreateProduct,
@@ -8,9 +9,12 @@ import {
   PatchOrder,
   PatchProduct,
   PatchUser,
+  SaveProduct,
 } from './structs.js';
+import { PORT } from './constants.js';
 
 const app = express();
+app.use(cors());
 app.use(express.json());
 
 const prisma = new PrismaClient();
@@ -128,6 +132,29 @@ app.delete(
       where: { id },
     });
     res.send(user);
+  }),
+);
+
+app.post(
+  '/users/:id/save',
+  asyncHandler(async (req, res) => {
+    assert(req.body, SaveProduct);
+    const { id: userId } = req.params;
+    const { productId } = req.body;
+    const data = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        savedItems: {
+          connect: {
+            id: productId,
+          },
+        },
+      },
+      include: {
+        savedItems: true,
+      },
+    });
+    res.status(201).send(data);
   }),
 );
 
@@ -330,4 +357,4 @@ app.delete(
   }),
 );
 
-app.listen(process.env.PORT || 3000, () => console.log(`Server stated`));
+app.listen(PORT || 3000, () => console.log(`Server stated`));
