@@ -1,12 +1,29 @@
 import express from 'express';
 import { Category, PrismaClient } from '@prisma/client';
 import { assert } from 'superstruct';
-import { CreateProduct, CreateUser, PatchProduct, PatchUser } from './structs.js';
+import { CreateOrder, CreateProduct, CreateUser, PatchProduct, PatchUser } from './structs.js';
 
 const app = express();
 app.use(express.json());
 
 const prisma = new PrismaClient();
+
+// 함수를 인자로 받아서 새로운 함수를 돌려주는 함수 = 교차함수
+function asyncHandler(handler) {
+  return async function (req, res) {
+    try {
+      await handler(req, res);
+    } catch (e) {
+      console.error(e);
+      if (e.code === 'P2025') {
+        res.sendStatus(404);
+      } else {
+        // 서버 에러를 그대로 노출해서 권장 X
+        res.status(500).send({ message: e.message });
+      }
+    }
+  };
+}
 
 // users
 app.post('/users', async (req, res) => {
@@ -19,6 +36,7 @@ app.post('/users', async (req, res) => {
         create: userPreference,
       },
     },
+    // 아래 코드는 리턴하는 값에 포함시키기 위한 코드!
     include: {
       userPreference: true,
     },
@@ -49,27 +67,33 @@ app.get('/users', async (req, res) => {
   res.send(users);
 });
 
-app.get('/users/:id', async (req, res) => {
-  const id = req.params.id;
-  const user = await prisma.user.findUnique({
-    where: { id },
-  });
-
-  if (user) {
+app.get(
+  '/users/:id',
+  asyncHandler(async (req, res) => {
+    const id = req.params.id;
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id },
+      include: { userPreference: true },
+    });
     res.send(user);
-  } else {
-    res.status(404).send({ message: 'Cannot find given id' });
-  }
-});
-
+  }),
+);
 app.patch('/users/:id', async (req, res) => {
   // 아래코드는 이 코드와 같다. const id = req.params.id;
   const { id } = req.params;
-  const data = req.body;
-  assert(data, PatchUser);
+  assert(req.body, PatchUser);
+  const { userPreference, ...userFields } = req.body;
   const user = await prisma.user.update({
     where: { id },
-    data,
+    data: {
+      ...userFields,
+      userPreference: {
+        update: userPreference,
+      },
+    },
+    include: {
+      userPreference: true,
+    },
   });
   res.send(user);
 });
@@ -190,5 +214,65 @@ app.delete('/products/:id', async (req, res) => {
 //     res.status(500).send({ message: '삭제 중 오류 발생' });
 //   }
 // });
+
+//  Orders
+app.get('/orders', async (req, res) => {
+  const data = await prisma.order.findMany();
+  res.send(data);
+});
+
+app.post('/orders', async (req, res) => {
+  assert(req.body, CreateOrder);
+  const { orderItems, ...orderProperties } = req.body;
+  const productIds = orderItems.map((orderItem) => orderItem.productId);
+
+  function getQuantity(productId) {
+    const orderItem = orderItems.find((orderItem) => orderItem.productId === productId);
+    return orderItem.quantity;
+  }
+
+  // 재고가 충분한가?
+  const products = await prisma.product.findMany({
+    where: { id: { in: productIds } },
+  });
+
+  const isSufficientStock = products.every((product) => {
+    const { id, stock } = product;
+    return stock >= getQuantity(id);
+  });
+
+  if (!isSufficientStock) {
+    return res.status(500).send({ message: 'Insufficient Stock' });
+  }
+
+  // 재고 업데이트
+  // 트랜젝션
+  const queries = productIds.map((id) => {
+    return prisma.product.update({
+      where: { id },
+      data: { stock: { decrement: getQuantity(id) } },
+    });
+  });
+
+  const [order] = await prisma.$transaction([
+    prisma.order.create({
+      data: {
+        user: {
+          connect: { id: orderProperties.userId },
+        },
+        // = ...orderProperties,
+        orderItems: {
+          create: orderItems,
+        },
+      },
+      include: {
+        orderItems: true,
+      },
+    }),
+    ...queries,
+  ]);
+
+  res.send(order);
+});
 
 app.listen(process.env.PORT || 3000, () => console.log(`Server stated`));
